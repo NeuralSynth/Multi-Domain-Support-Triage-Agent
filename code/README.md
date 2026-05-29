@@ -1,16 +1,26 @@
 # Multi-Domain Support Triage Agent
 
-A terminal AI agent that reads support tickets from
-`support_tickets/support_tickets.csv` and writes fully-structured answers /
-routing decisions to `support_tickets/output.csv`, grounded in a local corpus of
-support documentation (`data/`).
+A terminal agent for multi-domain support triage. It reads support tickets
+from `support_tickets/support_tickets.csv` and writes a fully-structured
+row per ticket to `support_tickets/output.csv`, grounded in the local
+documentation corpus under `data/`.
 
-For each ticket it screens for prompt injection, redacts PII, classifies the
-request, retrieves the most relevant documentation, decides **reply vs.
-escalate**, performs any required tool calls, and computes a confidence score —
-all deterministically where it matters (`temperature=0`, rule-based guardrails).
+For each ticket, the pipeline runs seven stages:
 
-See **[`ARCHITECTURE.md`](./ARCHITECTURE.md)** for the full design, rationale,
+- **PII redaction** — regex masking before any LLM sees the text
+- **Safety screen** — prompt-injection / social-engineering / out-of-policy detection
+- **Classification** — `product_area`, `request_type`, `risk_level`, `language`
+- **Retrieval** — chunk-level BM25 over the classified area, with an optional `model2vec` semantic re-rank
+- **Escalation gate** — seven deterministic rules, then an LLM supervisor for the rest
+- **Response generation** — grounded reply or neutral escalation message, with schema-validated tool calls
+- **Output assembly** — deterministic confidence, validated citations, schema-compliant CSV row
+
+Everything that has to be right is deterministic code. The LLM is used
+for what it's good at: classification, fluent grounded prose, and
+borderline triage. Up to 4 LLM calls per ticket, with `temperature=0`
+everywhere.
+
+See **[`ARCHITECTURE.md`](./ARCHITECTURE.md)** for the design, rationale,
 trade-offs, and benchmarks.
 
 ---
@@ -24,9 +34,9 @@ trade-offs, and benchmarks.
 pip install -r code/requirements.txt
 ```
 
-> `model2vec` is **optional** — it powers a local semantic re-rank in the
-> retriever. If it (or its model) is unavailable, retrieval gracefully falls
-> back to pure BM25. See §6.
+`model2vec` is **optional** — it powers a local semantic re-rank in the
+retriever. If it (or its model) is unavailable, retrieval falls back to
+pure BM25. The pipeline always runs.
 
 ---
 
@@ -39,15 +49,15 @@ cp .env.example .env          # macOS / Linux
 copy .env.example .env        # Windows
 ```
 
-Then set **one** provider in `.env`. Supported providers:
+Set **one** provider:
 
 | Provider | `.env` settings | Example `LLM_MODEL` | Notes |
 |---|---|---|---|
-| **Ollama** (local, default) | `LLM_PROVIDER=ollama`<br>`LOCAL_LLM_URL=http://localhost:11434/v1` | `llama3:latest` (must match `ollama list`) | No API key; runs fully offline. |
-| **Groq** | `LLM_PROVIDER=groq`<br>`GROQ_API_KEY=...` | `llama-3.3-70b-versatile` | Fast hosted inference — recommended for a quick full run. |
-| **Anthropic** | `LLM_PROVIDER=anthropic`<br>`ANTHROPIC_API_KEY=...` | `claude-3-5-sonnet-20241022` | |
-| **OpenAI** | `LLM_PROVIDER=openai`<br>`OPENAI_API_KEY=...` | `gpt-4o-mini` | |
-| **Gemini** | `LLM_PROVIDER=gemini`<br>`GOOGLE_API_KEY=...` | `gemini-2.5-flash` | Uses `google-genai` SDK; implicit prompt caching on 2.5+ models. |
+| **Ollama** (local, default) | `LLM_PROVIDER=ollama`<br>`LOCAL_LLM_URL=http://localhost:11434/v1` | `llama3:latest` (must match `ollama list`) | No API key; runs fully offline; slow. |
+| **Groq** | `LLM_PROVIDER=groq`<br>`GROQ_API_KEY=...` | `llama-3.3-70b-versatile` | Fast hosted inference — recommended for a full run. |
+| **Anthropic** | `LLM_PROVIDER=anthropic`<br>`ANTHROPIC_API_KEY=...` | `claude-haiku-4-5` | Explicit `cache_control` prompt caching enabled. |
+| **OpenAI** | `LLM_PROVIDER=openai`<br>`OPENAI_API_KEY=...` | `gpt-4o-mini` | Automatic prompt caching + `prompt_cache_key` routing. |
+| **Gemini** | `LLM_PROVIDER=gemini`<br>`GOOGLE_API_KEY=...` | `gemini-2.5-flash` | Uses `google-genai` SDK; implicit caching on 2.5+ models. |
 
 Example `.env` for Groq:
 
@@ -57,8 +67,8 @@ LLM_MODEL=llama-3.3-70b-versatile
 GROQ_API_KEY=your-groq-api-key-here
 ```
 
-> **Note:** set `LLM_PROVIDER` explicitly — leaving it blank is treated as an
-> empty provider, not the default. Read keys from `.env` only; never hardcode.
+> Set `LLM_PROVIDER` explicitly — leaving it blank doesn't fall back to
+> a default. Read keys from `.env`; never hardcode them.
 
 ---
 
@@ -71,21 +81,19 @@ python code/main.py
 ```
 
 This will:
-1. Build the chunk-level BM25 index over `data/` (and, if `model2vec` is
-   installed, an embedding matrix for the semantic re-rank).
-2. Read and parse tickets from `support_tickets/support_tickets.csv`.
-3. For each ticket: PII redaction → safety screen → classification → retrieval →
-   escalation decision → response/tool generation → output assembly.
-4. Process tickets concurrently (`MAX_WORKERS`, default 5).
-5. Stream each completed row to `support_tickets/output.partial.csv` as a
-   checkpoint; on clean completion, sort by input order and write
-   `support_tickets/output.csv`.
 
-> **Resume on restart.** If the run is interrupted (`Ctrl+C`, OOM, provider
-> 5xx, OS kill), re-running `python code/main.py` reads the partial file
-> and continues from the next unprocessed ticket. Use `FORCE_RESTART=1
-> python code/main.py` to discard the partial and start fresh. See
-> [`ARCHITECTURE.md` §17](./ARCHITECTURE.md#17-checkpoint--resume) for details.
+1. Build the chunk-level BM25 index over `data/` (and, if `model2vec` is installed, the embedding matrix for the semantic re-rank).
+2. Read and parse tickets from `support_tickets/support_tickets.csv`.
+3. For each ticket: PII redaction → safety screen → classification → retrieval → escalation decision → response/tool generation → output assembly.
+4. Process tickets concurrently (`MAX_WORKERS`, default 5).
+5. Stream each completed row to `support_tickets/output.partial.csv` as a checkpoint; on clean completion, sort by input order and write `support_tickets/output.csv`.
+
+> **Resume on restart.** If the run is interrupted (Ctrl+C, OOM,
+> provider 5xx, OS kill), re-running `python code/main.py` reads the
+> partial file and continues from the next unprocessed ticket. Use
+> `FORCE_RESTART=1 python code/main.py` to discard the partial and
+> start fresh. See [`ARCHITECTURE.md` §17](./ARCHITECTURE.md#17-checkpoint--resume)
+> for details.
 
 ---
 
@@ -95,8 +103,8 @@ This will:
 python code/validate_output.py
 ```
 
-This checks `output.csv` for column/row/enum compliance (structure only, not
-correctness).
+Checks `output.csv` for column / row / enum compliance (structure only,
+not correctness). Passing validation is necessary but not sufficient.
 
 ---
 
@@ -106,9 +114,10 @@ correctness).
 python -m pytest code/tests -q
 ```
 
-138 tests covering every stage. The LLM is mocked and embeddings are disabled in
-the suite, so it runs **offline, fast, and deterministically** — no API key or
-model download required.
+**191 tests** covering every stage, ~3 s. The LLM is mocked and
+embeddings are disabled in the suite (via `conftest.py`), so the suite
+runs **offline, fast, and deterministically** — no API key or model
+download required.
 
 ---
 
@@ -118,11 +127,8 @@ The retriever combines BM25 with an optional local embedding re-rank
 (`0.6·BM25 + 0.4·cosine`) to close vocabulary-mismatch gaps (e.g.
 `terminate` ≈ `cancel`).
 
-- **Auto-enabled** when `model2vec` is installed. The model
-  (`minishlab/potion-base-8M`, ~30 MB) is downloaded from Hugging Face on the
-  first run, then cached. It is CPU-only, deterministic, and adds ~1.7 s of
-  one-time index build for the full corpus.
-- **Disable it** (force pure BM25 — e.g. for fully offline/no-download runs):
+- **Auto-enabled** when `model2vec` is installed. The model (`minishlab/potion-base-8M`, ~30 MB) downloads from Hugging Face on first run, then caches. CPU-only, deterministic, adds ~1.7 s of one-time index build for the full corpus.
+- **Disable it** (force pure BM25 — e.g. for fully offline runs):
 
 ```bash
 DISABLE_EMBEDDINGS=1 python code/main.py          # macOS / Linux
@@ -131,8 +137,8 @@ $env:DISABLE_EMBEDDINGS=1; python code/main.py    # Windows (PowerShell)
 
 - **Swap the model** via `EMBED_MODEL=<hf-model-id>`.
 
-If the library or model can't load, retrieval silently falls back to BM25 — the
-agent always runs.
+If the library or model can't load, retrieval silently falls back to
+BM25 — the agent always runs.
 
 ---
 
@@ -155,18 +161,18 @@ agent always runs.
 
 ```
 code/
-├── main.py            # entry point / orchestration
-├── llm.py             # multi-provider LLM client + JSON cleaning
+├── main.py            # entry point / orchestration / checkpoint
+├── llm.py             # multi-provider LLM client + prompt caching + JSON cleaning
 ├── pii.py             # PII detection + redaction (regex + Luhn)
 ├── safety.py          # prompt-injection screener (de-obfuscate + rules + LLM)
 ├── classifier.py      # product_area / request_type / risk / language
 ├── retriever.py       # chunked BM25 + optional model2vec re-rank + L3 fallback
 ├── escalation.py      # rules-first escalation gate + LLM supervisor
 ├── generator.py       # grounded response + schema-validated tool calls
-├── assembler.py       # final row + deterministic confidence
+├── assembler.py       # final row + continuous confidence ladder
 ├── validate_output.py # output format validator
 ├── config.py          # paths, constants, keyword lists
-├── tests/             # 138 tests (LLM mocked, offline)
+├── tests/             # 191 tests (LLM mocked, offline)
 ├── ARCHITECTURE.md    # full design, trade-offs, benchmarks
 └── README.md          # this file
 ```
