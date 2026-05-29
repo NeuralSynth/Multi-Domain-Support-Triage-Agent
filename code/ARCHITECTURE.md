@@ -478,6 +478,7 @@ quality propagates everywhere. The full deep-dive is in §7; the summary:
   |---------------|-------------------------------------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------|
   | G1            | `_valid_actions`: keep only tool calls whose name is in the schema and whose required params are all present.                 | A bogus `{"action":"make_coffee"}` previously survived end-to-end. Schema validation makes the action set sound.  |
   | G2            | Keep `source_documents` only if it is in the **retrieved chunks** AND exists on disk.                                         | The LLM previously could cite any real corpus file and get a 0.95 confidence boost on an un-retrieved citation.   |
+  | G2b           | When a successful reply has no valid LLM-emitted citation, deterministically backfill from the retrieved chunk whose content best grounds the response (response-token overlap ≥ 0.20, ranked by `0.6 * overlap + 0.4 * retriever_score`). Empty when no chunk overlaps meaningfully. **Runs AFTER G6** so an ungrounded "I can't answer" reply still escalates with an empty source. | Weaker LLMs frequently drop the citation even when their reply paraphrases a retrieved chunk verbatim. Token-overlap backfill is deterministic, requires no extra dependency, and only attributes when there is measurable grounding — so it can't manufacture false citations on templated / hallucinated replies. |
   | G3            | If the escalate path returns JSON without `escalate_to_human`, inject the default escalate action.                            | Prompt-only enforcement leaked: valid JSON without the action used to bypass the escalation guarantee.            |
   | G4            | Accept masked PII placeholders (`[EMAIL]`, `[CARD ****1234]`) in tool parameters as-is.                                       | A real executor resolves identifiers from the verified account; the action records intent, not a real identifier. |
   | G5            | Backfill an empty `response` with the appropriate default.                                                                    | The validator warns on empty responses; the customer needs *some* text.                                           |
@@ -981,7 +982,5 @@ discarding an otherwise-valid partial. All run in <3s with the LLM mocked.
 
 ---
 
-*End of architecture document. The authoritative output contract is
-`code/validate_output.py`'s `EXPECTED_HEADERS` and `VALID_*` sets — any
-change to `assembler.py`, `main.py`, or `fallback_row` must be
-cross-checked against those before committing.*
+---
+
