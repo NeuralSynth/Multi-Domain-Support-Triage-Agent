@@ -715,9 +715,9 @@ Measured on the shipped corpus and a CPU dev machine.
 | Embedding matrix size         | ~3,081 × 256 × 4 B ≈ **~3 MB**                                             |
 | Semantic signal example       | cosine(`cancel`, `terminate`) ≈ **0.58**                                   |
 | Per-ticket local work         | sub-ms BM25 + ~ms embedding (LLM dominates)                                |
-| LLM calls / ticket            | up to 4 (safety, classify, supervisor, generate); fewer via short-circuits |
-| Tickets                       | 89 (`support_tickets.csv`), processed across `MAX_WORKERS` (default 5)     |
-| Test suite                    | **192 tests**, ~3 s (LLM mocked; embeddings disabled in suite)             |
+| LLM calls / ticket            | up to 4 (safety, classify, supervisor, generate); fewer via short-circuits (rule-based escalations skip the generator — see §6 / 4a) |
+| Tickets                       | 89 (`support_tickets.csv`), processed across `MAX_WORKERS` (default 8)     |
+| Test suite                    | **203 tests**, ~3 s (LLM mocked; embeddings disabled in suite)             |
 
 ### Observed outcomes on the 89-ticket shipped run
 
@@ -764,7 +764,7 @@ escalations, +3 adversarial flags (all on tickets that should be flagged —
 | `LLM_MODEL`                                                                | —                           | model id for the provider                                |
 | `GROQ_API_KEY` / `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` / `GOOGLE_API_KEY` | —                           | provider keys                                            |
 | `LOCAL_LLM_URL` / `LOCAL_LLM_KEY`                                          | `http://localhost:11434/v1` | Ollama endpoint                                          |
-| `MAX_WORKERS`                                                              | `5`                         | concurrency for ticket processing                        |
+| `MAX_WORKERS`                                                              | `8`                         | concurrency for ticket processing (recommended minimum — see §13 worker-count tuning) |
 | `EMBED_MODEL`                                                              | `minishlab/potion-base-8M`  | semantic re-rank model                                   |
 | `DISABLE_EMBEDDINGS`                                                       | unset                       | force pure-BM25 retrieval                                |
 | `FORCE_RESTART`                                                            | unset                       | discard `output.partial.csv` and re-process every ticket |
@@ -773,7 +773,7 @@ escalations, +3 adversarial flags (all on tickets that should be flagged —
 
 ## 15. Testing
 
-**192 tests** across ten files, all pass in ~3 s with the LLM mocked and
+**203 tests** across ten files, all pass in ~3 s with the LLM mocked and
 embeddings disabled in the suite (the `conftest.py` does both).
 
 | File                 |   Tests | Coverage focus                                                                                                                                                             |
@@ -781,14 +781,14 @@ embeddings disabled in the suite (the `conftest.py` does both).
 | `test_safety.py`     |      31 | Obfuscation (zero-width / full-width / homoglyph / base64 / hex); injection rules; multilingual backstop; social engineering (B); out-of-policy (C); legit-input negatives |
 | `test_pii.py`        |      28 | Detection + redaction (email / SSN / phone / card+Luhn / address / IP / contextual SSN / API keys), false-positive negatives, idempotence, detect ↔ redact agreement       |
 | `test_retriever.py`  |      24 | Tokenizer, content cleaning, header-aware chunking, enrichment, relative floor, L3 cross-area, fusion + embedding wrapper                                                  |
-| `test_generator.py`  |      22 | Action validation, citation membership + disk, multi-source backfill (G2b), escalate-action injection, empty-response backfill, G6 flip, `verify_identity` enforcement     |
+| `test_generator.py`  |      33 | Action validation, citation membership + disk, multi-source backfill (G2b), escalate-action injection, empty-response backfill, G6 flip, `verify_identity` enforcement, rule-escalation routing + no-LLM-call guard (4a) |
 | `test_escalation.py` |      21 | Whole-word rules, first-word verdict, reason codes, weak-retrieval, OOS split, supervisor "default to reply"                                                               |
 | `test_assembler.py`  |      16 | Continuous confidence ladder (overlap/source bumps), reason-keyed justification, row shape + enums, adversarial overrides                                                  |
 | `test_classifier.py` |      15 | Per-field coercion, preamble robustness, ISO language normalization, fine → coarse mapping, garbage fallback, company-fallback prompt pin                                  |
 | `test_checkpoint.py` |      13 | Ticket key stability, input-hash mismatch, resume, torn-row recovery, `FORCE_RESTART`                                                                                      |
 | `test_pipeline.py`   |      10 | End-to-end on sample tickets, adversarial routing, OOS routing, benign-OOS polite reply                                                                                    |
 | `test_llm.py`        |       7 | `clean_json_response` (think-tag / fences / preamble / braces-in-strings), provider init paths                                                                             |
-| **Total**            | **192** | ~3 s; LLM mocked; embeddings disabled                                                                                                                                      |
+| **Total**            | **203** | ~3 s; LLM mocked; embeddings disabled                                                                                                                                      |
 
 ---
 
