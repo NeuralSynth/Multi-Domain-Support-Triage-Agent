@@ -170,7 +170,7 @@ flowchart TB
 **Layer responsibilities:**
 
 - **External Resources** (blue) — input/output CSVs, the documentation corpus, the tool schema, and provider credentials. Everything that lives outside the agent's process boundary.
-- **Orchestration Layer** (green) — `main.py` drives the per-ticket loop, manages the streaming checkpoint, and routes results; `validate_output.py` is a standalone pre-run schema validator.
+- **Orchestration Layer** (green) — `main.py` drives the per-ticket loop, manages the streaming checkpoint, and routes results; `validate_output.py` is a standalone pre-submission schema validator.
 - **Pipeline Stages** (purple) — seven modules, one per stage. None call each other directly; orchestration passes outputs from one stage to the next. Each module does one thing.
 - **Shared Services** (yellow) — `llm.py` for the four stages that invoke an LLM (safety, classifier, escalation supervisor, generator); `config.py` for paths, constants, and keyword lists shared across the pipeline.
 
@@ -796,7 +796,7 @@ embeddings disabled in the suite (the `conftest.py` does both).
 
 | # | Limitation                                                                                  | Impact                                                                               | Mitigation / status                                                                                              |
 |--:|---------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------|
-| 1 | No end-to-end accuracy benchmark                                                            | Real-world accuracy unverified beyond unit/integration tests + structural validation | Re-run on held-out set and iterate                                                                                 |
+| 1 | No end-to-end accuracy benchmark                                                            | Real-world accuracy unverified beyond unit/integration tests + structural validation | Re-run on hidden set and iterate                                                                                 |
 | 2 | `model2vec` is sufficient, not ideal — static embeddings trail contextual bi/cross-encoders | Some synonyms slip past the re-rank                                                  | Pluggable: one-function swap to `fastembed`+`bge-small` (ONNX, no torch) or a cross-encoder                      |
 | 3 | L3 residual — wrong-area ticket with weak lexical match doesn't trigger cross-area fallback | Misclassified-area tickets may return marginal in-area docs                          | Stage-5 weak-retrieval rule is the backstop. An always-on cross-area variant was A/B-tested and rejected (§17.1) |
 | 4 | PII recall gaps — undashed SSNs without context, non-US phone groupings, names              | Those values aren't redacted; can reach the LLM and the output                       | Deliberate precision/recall trade-off                                                                            |
@@ -864,7 +864,7 @@ on local retrieval**; the cross-area code was removed after the test.
 A future iteration that validates cross-area candidates with **embedding
 cosine** (not just BM25 lexical) — a chunk in another area only ranks if
 it's both lexically dense AND semantically close to the query — would
-likely fare better. That's the natural next experiment if held-out set
+likely fare better. That's the natural next experiment if hidden-set
 retrieval results suggest the L3 residual is biting.
 
 ---

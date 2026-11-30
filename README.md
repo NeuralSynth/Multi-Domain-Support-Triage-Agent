@@ -20,7 +20,7 @@ for what it's good at: classification, fluent grounded prose, and
 borderline triage. Up to 4 LLM calls per ticket, with `temperature=0`
 everywhere.
 
-See **[`ARCHITECTURE.md`](./ARCHITECTURE.md)** for the design, rationale,
+See **[`code/ARCHITECTURE.md`](code/ARCHITECTURE.md)** for the design, rationale,
 trade-offs, and benchmarks.
 
 ---
@@ -82,7 +82,7 @@ python code/main.py
 
 This will:
 
-1. Build the chunk-level BM25 index over `data/` (and, if `model2vec` is installed, the embedding matrix for the semantic re-rank).
+1. Build the chunk-level BM25 index over `data` (and, if `model2vec` is installed, the embedding matrix for the semantic re-rank).
 2. Read and parse tickets from `support_tickets/support_tickets.csv`.
 3. For each ticket: PII redaction → safety screen → classification → retrieval → escalation decision → response/tool generation → output assembly.
 4. Process tickets concurrently (`MAX_WORKERS`, default 8 — see [Performance](#8-performance--worker-count)).
@@ -92,7 +92,7 @@ This will:
 > provider 5xx, OS kill), re-running `python code/main.py` reads the
 > partial file and continues from the next unprocessed ticket. Use
 > `FORCE_RESTART=1 python code/main.py` to discard the partial and
-> start fresh. See [`ARCHITECTURE.md` §18](./ARCHITECTURE.md#18-checkpoint--resume)
+> start fresh. See [`code/ARCHITECTURE.md` §18](code/ARCHITECTURE.md#18-checkpoint--resume)
 > for details.
 
 ---
@@ -179,7 +179,7 @@ tickets, ~27 s of headroom under 3 minutes. Fewer workers under-utilize
 concurrency; more than 8 degrade throughput because the LLM backend
 serializes concurrent requests. Every other count we tested was ≥ 5 minutes.
 These numbers are specific to the benchmarked provider/model — re-sweep if
-you change backends. See `ARCHITECTURE.md` §13 for the full table.
+you change backends. See `code/ARCHITECTURE.md` §13 for the full table.
 
 ---
 
