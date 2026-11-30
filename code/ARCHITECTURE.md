@@ -12,6 +12,16 @@ narrow questions at most, and the parts that have to be right (PII
 redaction, prompt-injection defense, the escalation rules, citation
 validation, the confidence model) are pure code.
 
+## Summary (one page)
+
+- **What it does:** reads support tickets, and for each one decides *reply* (grounded in the local docs) or *escalate*, then writes a 14-column CSV row.
+- **Shape:** a fixed seven-stage pipeline, not an agent loop: PII redaction → safety screen → classification → BM25 retrieval (optional `model2vec` re-rank) → escalation gate → response generation → output assembly.
+- **Deterministic where it matters:** PII redaction, the safety rules, the seven escalation rules, citation validation and confidence scoring are plain code. The LLM only classifies, writes the reply, and breaks ties on borderline escalations (at most 4 calls per ticket, `temperature=0`).
+- **Fails safe:** parse failures, weak retrieval, no matching docs and adversarial input all escalate rather than guess.
+- **Throughput:** 89 tickets in 2 min 32 s at `MAX_WORKERS=8` (§13); interrupted runs resume from a checkpoint (§18).
+- **Testing:** 203 offline tests with a mocked LLM (§15).
+- **Known gap:** no end-to-end accuracy benchmark yet (§16).
+
 ## Table of contents
 
 1. [Contract](#1-contract)

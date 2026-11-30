@@ -1,9 +1,9 @@
-rank_bm25>=0.2.2
-python-dotenv>=1.0.1
-groq>=0.18.0
-openai>=1.61.1
-anthropic>=0.45.2
-google-genai>=0.3.0
-model2vec>=0.8.0  # optional: local semantic re-rank in the retriever (graceful fallback to BM25 if absent)
-pytest
-pytest-dotenv
+rank-bm25==0.2.2
+python-dotenv==1.2.4
+groq==1.7.0
+openai==3.60.0
+anthropic==2.14.0
+google-genai==3.6.1
+model2vec==0.11.0  # optional: local semantic re-rank in the retriever (graceful fallback to BM25 if absent)
+pytest==9.2.0
+pytest-dotenv==0.5.2

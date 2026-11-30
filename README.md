@@ -23,12 +23,26 @@ everywhere.
 See **[`code/ARCHITECTURE.md`](code/ARCHITECTURE.md)** for the design, rationale,
 trade-offs, and benchmarks.
 
+## Results
+
+Measured on the 89-ticket `support_tickets/support_tickets.csv` (committed output: `support_tickets/output.csv`).
+
+| Metric | Value |
+|---|---|
+| Tickets processed | 89 |
+| Escalated / replied | 67 / 22 (75% escalation rate) |
+| Wall-clock, `MAX_WORKERS=8` | 2 min 32 s ([benchmark](#8-performance--worker-count)) |
+| LLM calls per ticket | at most 4; rule-based escalations skip the generator, so the average is lower (not yet measured) |
+| Test suite | 203 tests, ~5 s, offline (LLM mocked) |
+| Accuracy vs. labels | not measured: no end-to-end accuracy benchmark yet |
+| Cost per run | not measured |
+
 ---
 
 ## 1. Requirements
 
-- **Python 3.10+**
-- Install dependencies:
+- **Python 3.13** (tested on 3.13.14; other versions are untested)
+- Install dependencies (versions are pinned to the set the test suite passes on):
 
 ```bash
 pip install -r code/requirements.txt

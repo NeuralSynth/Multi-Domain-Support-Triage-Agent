@@ -36,7 +36,6 @@ build/
 /.claude/
 /.cursor
 .gemini/
-.github/
 .kiro/
 /.qoder/
 /.cursor/
