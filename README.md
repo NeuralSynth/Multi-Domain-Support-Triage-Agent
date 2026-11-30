@@ -202,3 +202,7 @@ code/
 ├── ARCHITECTURE.md    # full design, trade-offs, benchmarks
 └── README.md          # this file
 ```
+
+## License
+
+Copyright 2026 Shreyas S. Licensed under the [Apache License, Version 2.0](LICENSE). Content under `data/` and `support_tickets/` is third-party and not covered by it.
