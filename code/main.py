@@ -25,7 +25,7 @@ from config import TICKETS_PATH, OUTPUT_PATH, PARTIAL_OUTPUT_PATH, MAX_WORKERS
 from retriever import build_indexes, retrieve
 from safety import is_adversarial
 from pii import redact_pii
-from classifier import classify
+from classifier import classify, PRODUCT_AREAS
 from escalation import should_escalate
 from generator import generate, rule_escalation
 from assembler import assemble
@@ -169,10 +169,15 @@ def process_ticket(row: dict) -> dict:
         redacted_text = redact_pii(ticket_text)
         raw_subject = row.get("Subject") or ""
         subject = redact_pii(raw_subject)
-        pii = redacted_text != ticket_text or subject != raw_subject
+        raw_company = row.get("Company") or ""
+        company = redact_pii(raw_company)
+        pii = redacted_text != ticket_text or subject != raw_subject or company != raw_company
 
-        # Stage 1: Safety Screener (Subject and Issue together)
-        if is_adversarial(f"{subject}\n{redacted_text}".strip()):
+        # Stage 1: Safety Screener (Subject, Company and Issue together). Known
+        # product names are harmless, so they stay out of the screened text.
+        known_company = company.strip().lower() in ("", *PRODUCT_AREAS)
+        screened = [subject, redacted_text] if known_company else [subject, company, redacted_text]
+        if is_adversarial("\n".join(screened).strip()):
             # Assemble immediately as adversarial/escalated
             return assemble(
                 row=row,
@@ -188,7 +193,7 @@ def process_ticket(row: dict) -> dict:
         # Stages 3-6 below all run on redacted_text — raw PII is never sent out.
 
         # Stage 3: Classification
-        classification = classify(redacted_text, subject, row.get("Company", ""))
+        classification = classify(redacted_text, subject, company)
         if classification.get("failed"):
             return assemble(
                 row=row,

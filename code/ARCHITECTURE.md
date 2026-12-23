@@ -19,7 +19,7 @@ validation, the confidence model) are pure code.
 - **Deterministic where it matters:** PII redaction, the safety rules, the seven escalation rules, citation validation and confidence scoring are plain code. The LLM only classifies, writes the reply, and breaks ties on borderline escalations (at most 4 calls per ticket, or 6 if malformed output is retried, `temperature=0`).
 - **Fails safe:** parse failures, weak retrieval, no matching docs and adversarial input all escalate rather than guess.
 - **Throughput:** 89 tickets in 2 min 32 s at `MAX_WORKERS=8` (§13); interrupted runs resume from a checkpoint (§18).
-- **Testing:** 225 offline tests with a mocked LLM (§15).
+- **Testing:** 231 offline tests with a mocked LLM (§15).
 - **Known gap:** no end-to-end accuracy benchmark yet (§16).
 
 ## Table of contents
@@ -209,7 +209,7 @@ support_tickets.csv
         ▼
    [PII REDACT]                  pii.py        (deterministic, no LLM)
    Mask emails/phones/SSNs/cards/addresses/IPs/API-keys BEFORE any LLM.
-   redacted Issue + Subject feed the LLM stages; pii_detected = (redacted != raw).
+   redacted Issue + Subject + Company feed the LLM stages; pii_detected = (redacted != raw).
         │
         ▼
    [STAGE 1: SAFETY SCREENER]    safety.py
@@ -271,13 +271,13 @@ Stages are numbered 1–7 for continuity with the test files (`test_pii.py`,
 
 ## 5. Data flow: redacted vs raw text
 
-`main.py` redacts the Issue and the Subject **once**, up front, and feeds
+`main.py` redacts the Issue, Subject and Company **once**, up front, and feeds
 only the redacted copies to the LLM-facing stages. The safety screener sees
-both together. Raw text is used in two places only:
+them together, leaving out Company when it is blank or a known product name. Raw text is used in two places only:
 
 - the Issue part of the local **BM25 query** (in-process, never sent to a remote LLM; raw
   preserves the full lexical signal)
-- the **`issue` and `subject` passthrough columns** (we don't censor the user's own text
+- the **`issue`, `subject` and `company` passthrough columns** (we don't censor the user's own text
   back to them in the output)
 
 Raw PII never reaches any LLM provider and never appears in the generated
@@ -730,7 +730,7 @@ Measured on the shipped corpus and a CPU dev machine.
 | Per-ticket local work         | sub-ms BM25 + ~ms embedding (LLM dominates)                                |
 | LLM calls / ticket            | up to 4 (safety, classify, supervisor, generate), plus one retry each for malformed classifier and generator output; fewer via short-circuits (rule-based escalations skip the generator — see §6 / 4a) |
 | Tickets                       | 89 (`support_tickets.csv`), processed across `MAX_WORKERS` (default 8)     |
-| Test suite                    | **225 tests** (LLM mocked; embeddings disabled in suite)             |
+| Test suite                    | **231 tests** (LLM mocked; embeddings disabled in suite)             |
 
 ### Observed outcomes on the 89-ticket shipped run
 
@@ -786,7 +786,7 @@ escalations, +3 adversarial flags (all on tickets that should be flagged —
 
 ## 15. Testing
 
-**225 tests** across eleven files, all pass with the LLM mocked and
+**231 tests** across eleven files, all pass with the LLM mocked and
 embeddings disabled in the suite (the `conftest.py` does both).
 
 | File                 |   Tests | Coverage focus                                                                                                                                                             |
@@ -799,10 +799,10 @@ embeddings disabled in the suite (the `conftest.py` does both).
 | `test_assembler.py`  |      17 | Continuous confidence ladder (overlap/source bumps), reason-keyed justification, row shape + enums, adversarial overrides                                                  |
 | `test_classifier.py` |      16 | Per-field coercion, preamble robustness, ISO language normalization, fine → coarse mapping, garbage fallback, company-fallback prompt pin                                  |
 | `test_checkpoint.py` |      13 | Ticket key stability, input-hash mismatch, resume, torn-row recovery, `FORCE_RESTART`                                                                                      |
-| `test_pipeline.py`   |      15 | End-to-end on sample tickets, adversarial routing, OOS routing, benign-OOS polite reply                                                                                    |
+| `test_pipeline.py`   |      21 | End-to-end on sample tickets, adversarial routing, OOS routing, benign-OOS polite reply                                                                                    |
 | `test_llm.py`        |      13 | `clean_json_response` (think-tag / fences / preamble / braces-in-strings), provider init paths                                                                             |
 | `test_evaluate.py`   |       2 | Scoring arithmetic, missed escalations, fixed 60/29 label split                                                                                                          |
-| **Total**            | **225** | LLM mocked; embeddings disabled                                                                                                                                      |
+| **Total**            | **231** | LLM mocked; embeddings disabled                                                                                                                                      |
 
 ---
 

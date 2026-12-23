@@ -33,7 +33,7 @@ Measured on the 89-ticket `support_tickets/support_tickets.csv` (committed outpu
 | Escalated / replied | 67 / 22 (75% escalation rate) |
 | Wall-clock, `MAX_WORKERS=8` | 2 min 32 s ([benchmark](#8-performance--worker-count)) |
 | LLM calls per ticket | at most 4, or 6 with malformed-output retries; rule-based escalations skip the generator, so the average is lower. Each run prints calls, tokens and latency per stage; not yet measured on the full set |
-| Test suite | 225 tests, offline (LLM mocked) |
+| Test suite | 231 tests, offline (LLM mocked) |
 | Accuracy vs. labels | not measured: `code/evaluate.py` is ready, but `support_tickets/labels.csv` still needs hand labels |
 | Cost per run | not measured |
 
@@ -141,7 +141,7 @@ python code/evaluate.py heldout    # 29 tickets to report
 python -m pytest code/tests -q
 ```
 
-**225 tests** covering every stage. The LLM is mocked and
+**231 tests** covering every stage. The LLM is mocked and
 embeddings are disabled in the suite (via `conftest.py`), so the suite
 runs **offline, fast, and deterministically** — no API key or model
 download required.
@@ -226,7 +226,7 @@ code/
 ├── validate_output.py # output format validator
 ├── config.py          # paths, constants, keyword lists
 ├── evaluate.py        # scores output.csv against hand labels
-├── tests/             # 225 tests (LLM mocked, offline)
+├── tests/             # 231 tests (LLM mocked, offline)
 ├── ARCHITECTURE.md    # full design, trade-offs, benchmarks
 └── README.md          # this file
 ```
