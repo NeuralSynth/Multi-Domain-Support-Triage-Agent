@@ -253,9 +253,11 @@ def process_ticket(row: dict) -> dict:
         else:
             generated = generate(redacted_text, chunks, escalate)
 
-            # G6: the generator escalates a reply it could not resolve from the docs.
+            # G6: the generator escalates a reply it could not resolve from the docs
+            # or could not produce in a usable form.
             if generated.get("escalated") and not escalate:
-                escalate, escalated_by_rules, esc_reason = True, False, "generator_unresolved"
+                escalate, escalated_by_rules = True, False
+                esc_reason = generated.get("reason", "generator_unresolved")
 
         # Stage 7: Output Assembly
         return assemble(

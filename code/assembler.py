@@ -14,6 +14,7 @@ ESCALATION_JUSTIFICATIONS = {
     "classifier_failed": "Escalated automatically: the ticket could not be classified, so it needs human review.",
     "supervisor_llm": "Escalated by supervisor assessment: the request exceeds automated capabilities or requires manual verification.",
     "generator_unresolved": "Escalated: the request could not be resolved from the available support documentation.",
+    "generator_failed": "Escalated: the agent could not produce a usable reply, so it needs human review.",
     "oos_polite_reply": "Out of scope: the request is outside the support topics this agent covers. Replied with a clarification of what the agent can help with.",
 }
 _DEFAULT_ESCALATION = "Escalated by supervisor assessment because the request exceeds automated capabilities or requires manual verification."

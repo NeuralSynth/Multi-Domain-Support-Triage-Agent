@@ -16,10 +16,10 @@ validation, the confidence model) are pure code.
 
 - **What it does:** reads support tickets, and for each one decides *reply* (grounded in the local docs) or *escalate*, then writes a 14-column CSV row.
 - **Shape:** a fixed seven-stage pipeline, not an agent loop: PII redaction → safety screen → classification → BM25 retrieval (optional `model2vec` re-rank) → escalation gate → response generation → output assembly.
-- **Deterministic where it matters:** PII redaction, the safety rules, the seven escalation rules, citation validation and confidence scoring are plain code. The LLM only classifies, writes the reply, and breaks ties on borderline escalations (at most 4 calls per ticket, `temperature=0`).
+- **Deterministic where it matters:** PII redaction, the safety rules, the seven escalation rules, citation validation and confidence scoring are plain code. The LLM only classifies, writes the reply, and breaks ties on borderline escalations (at most 4 calls per ticket, or 6 if malformed output is retried, `temperature=0`).
 - **Fails safe:** parse failures, weak retrieval, no matching docs and adversarial input all escalate rather than guess.
 - **Throughput:** 89 tickets in 2 min 32 s at `MAX_WORKERS=8` (§13); interrupted runs resume from a checkpoint (§18).
-- **Testing:** 220 offline tests with a mocked LLM (§15).
+- **Testing:** 225 offline tests with a mocked LLM (§15).
 - **Known gap:** no end-to-end accuracy benchmark yet (§16).
 
 ## Table of contents
@@ -250,7 +250,7 @@ support_tickets.csv
        G2b: deterministic citation backfill when LLM omits a valid path
        G3: inject escalate_to_human on the escalate path if omitted
        G4: accept masked PII placeholders in tool params (records intent)
-       G5: backfill an empty response with a default
+       G5: retry a malformed or empty reply once, then escalate
        G6: flip an ungrounded "I can't resolve this" reply to escalated
        +   inject verify_identity before any destructive action
         │
@@ -471,7 +471,7 @@ The most load-bearing stage. Full details in §8.
   | G2b           | When G2 leaves no citation on a successful reply, backfill from the retrieved chunks whose response-token overlap clears `0.20`, ranked by `0.6 · overlap + 0.4 · retriever_score`, capped at 3 paths. Runs after G6. |
   | G3            | Inject `escalate_to_human` on the escalate path if the LLM omitted it.                                                                                                                                                |
   | G4            | Accept masked PII placeholders (`[EMAIL]`, `[CARD ****1234]`) in tool params as-is.                                                                                                                                   |
-  | G5            | Backfill an empty `response` with the appropriate default.                                                                                                                                                            |
+  | G5            | Retry a malformed or empty reply once with a reminder, then escalate as `generator_failed`. Escalations use the default message.                                                                                      |
   | G6            | Flip an ungrounded "I cannot answer / please escalate" reply to escalated; `main.py` promotes the status.                                                                                                             |
   | Identity gate | Inject `verify_identity` before any destructive action that's missing it.                                                                                                                                             |
 
@@ -681,6 +681,7 @@ are later increased.
 | `classifier_failed`    | classifier call failed or returned malformed JSON twice   |    0.80    | "could not be classified, so it needs human review"              |
 | `supervisor_llm`       | LLM supervisor returns "escalate" on ambiguous case       |    0.70    | "exceeds automated capabilities or requires manual verification" |
 | `generator_unresolved` | reply was ungrounded + said it couldn't resolve (G6 flip) |    0.70    | "could not be resolved from the available support documentation" |
+| `generator_failed`     | reply was malformed or empty twice                        |    0.70    | "could not produce a usable reply, so it needs human review"     |
 
 ---
 
@@ -727,9 +728,9 @@ Measured on the shipped corpus and a CPU dev machine.
 | Embedding matrix size         | ~3,081 × 256 × 4 B ≈ **~3 MB**                                             |
 | Semantic signal example       | cosine(`cancel`, `terminate`) ≈ **0.58**                                   |
 | Per-ticket local work         | sub-ms BM25 + ~ms embedding (LLM dominates)                                |
-| LLM calls / ticket            | up to 4 (safety, classify, supervisor, generate); fewer via short-circuits (rule-based escalations skip the generator — see §6 / 4a) |
+| LLM calls / ticket            | up to 4 (safety, classify, supervisor, generate), plus one retry each for malformed classifier and generator output; fewer via short-circuits (rule-based escalations skip the generator — see §6 / 4a) |
 | Tickets                       | 89 (`support_tickets.csv`), processed across `MAX_WORKERS` (default 8)     |
-| Test suite                    | **220 tests** (LLM mocked; embeddings disabled in suite)             |
+| Test suite                    | **225 tests** (LLM mocked; embeddings disabled in suite)             |
 
 ### Observed outcomes on the 89-ticket shipped run
 
@@ -785,7 +786,7 @@ escalations, +3 adversarial flags (all on tickets that should be flagged —
 
 ## 15. Testing
 
-**220 tests** across eleven files, all pass with the LLM mocked and
+**225 tests** across eleven files, all pass with the LLM mocked and
 embeddings disabled in the suite (the `conftest.py` does both).
 
 | File                 |   Tests | Coverage focus                                                                                                                                                             |
@@ -793,15 +794,15 @@ embeddings disabled in the suite (the `conftest.py` does both).
 | `test_safety.py`     |      31 | Obfuscation (zero-width / full-width / homoglyph / base64 / hex); injection rules; multilingual backstop; social engineering (B); out-of-policy (C); legit-input negatives |
 | `test_pii.py`        |      28 | Detection + redaction (email / SSN / phone / card+Luhn / address / IP / contextual SSN / API keys), false-positive negatives, idempotence, detect ↔ redact agreement       |
 | `test_retriever.py`  |      24 | Tokenizer, content cleaning, header-aware chunking, enrichment, relative floor, L3 cross-area, fusion + embedding wrapper                                                  |
-| `test_generator.py`  |      39 | Action validation, citation membership + disk, multi-source backfill (G2b), escalate-action injection, empty-response backfill, G6 flip, `verify_identity` enforcement, rule-escalation routing + no-LLM-call guard (4a) |
+| `test_generator.py`  |      43 | Action validation, citation membership + disk, multi-source backfill (G2b), escalate-action injection, empty-response backfill, G6 flip, `verify_identity` enforcement, rule-escalation routing + no-LLM-call guard (4a) |
 | `test_escalation.py` |      23 | Whole-word rules, first-word verdict, reason codes, weak-retrieval, OOS split, supervisor "default to reply"                                                               |
 | `test_assembler.py`  |      17 | Continuous confidence ladder (overlap/source bumps), reason-keyed justification, row shape + enums, adversarial overrides                                                  |
 | `test_classifier.py` |      16 | Per-field coercion, preamble robustness, ISO language normalization, fine → coarse mapping, garbage fallback, company-fallback prompt pin                                  |
 | `test_checkpoint.py` |      13 | Ticket key stability, input-hash mismatch, resume, torn-row recovery, `FORCE_RESTART`                                                                                      |
-| `test_pipeline.py`   |      14 | End-to-end on sample tickets, adversarial routing, OOS routing, benign-OOS polite reply                                                                                    |
+| `test_pipeline.py`   |      15 | End-to-end on sample tickets, adversarial routing, OOS routing, benign-OOS polite reply                                                                                    |
 | `test_llm.py`        |      13 | `clean_json_response` (think-tag / fences / preamble / braces-in-strings), provider init paths                                                                             |
 | `test_evaluate.py`   |       2 | Scoring arithmetic, missed escalations, fixed 60/29 label split                                                                                                          |
-| **Total**            | **220** | LLM mocked; embeddings disabled                                                                                                                                      |
+| **Total**            | **225** | LLM mocked; embeddings disabled                                                                                                                                      |
 
 ---
 

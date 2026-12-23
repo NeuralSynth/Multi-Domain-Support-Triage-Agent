@@ -371,3 +371,41 @@ def test_rule_escalation_makes_no_llm_call(monkeypatch):
     monkeypatch.setattr(llm, "complete", _boom)
     out = rule_escalation("no_docs")  # must not raise
     assert out["escalated"] is True
+
+
+# --- Malformed replies: retry once, then escalate instead of promising a follow-up ---
+
+def _stub_sequence(monkeypatch, *responses):
+    from llm import llm
+    prompts, replies = [], iter(responses)
+
+    def fake(system, user):
+        prompts.append(user)
+        return next(replies)
+
+    monkeypatch.setattr(llm, "complete", fake)
+    return prompts
+
+
+@pytest.mark.parametrize("bad", ["Call the issuing bank.", '{"response":"","actions_taken":[],"source_documents":""}'])
+def test_unusable_reply_is_retried_with_a_reminder(monkeypatch, bad):
+    prompts = _stub_sequence(monkeypatch, bad, '{"response":"Call the bank.","actions_taken":[],"source_documents":""}')
+    out = generate("q", REAL_CHUNKS, False)
+    assert out["response"] == "Call the bank."
+    assert out["escalated"] is False
+    assert "rejected" not in prompts[0] and "rejected" in prompts[1]
+
+
+def test_reply_that_stays_malformed_escalates(monkeypatch):
+    prompts = _stub_sequence(monkeypatch, "plain text", "plain text")
+    out = generate("q", REAL_CHUNKS, False)
+    assert len(prompts) == 2
+    assert out["escalated"] is True and out["reason"] == "generator_failed"
+    assert [a["action"] for a in out["actions_taken"]] == ["escalate_to_human"]
+
+
+def test_malformed_escalation_message_uses_default_without_retry(monkeypatch):
+    prompts = _stub_sequence(monkeypatch, "plain text")
+    out = generate("q", [], True)
+    assert len(prompts) == 1
+    assert out["escalated"] is True and out["response"]

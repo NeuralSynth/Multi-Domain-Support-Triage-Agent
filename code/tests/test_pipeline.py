@@ -163,3 +163,15 @@ def test_classifier_failure_escalates_instead_of_polite_reply(monkeypatch):
     result = process_ticket({"Issue": "what time is it", "Subject": "", "Company": "None"})
     assert result["status"] == "escalated"
     assert "could not be classified" in result["justification"]
+
+
+def test_malformed_reply_escalates_the_ticket(monkeypatch):
+    from llm import llm
+    mocked = llm.complete
+    monkeypatch.setattr(llm, "complete", lambda system, user: (
+        "plain text" if "customer support agent" in system else mocked(system, user)))
+    result = process_ticket({
+        "Issue": "How do I delete a conversation in Claude?", "Subject": "", "Company": "Claude"})
+    assert result["status"] == "escalated"
+    assert "could not produce a usable reply" in result["justification"]
+    assert "escalate_to_human" in result["actions_taken"]

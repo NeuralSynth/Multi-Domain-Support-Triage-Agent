@@ -17,7 +17,7 @@ For each ticket, the pipeline runs seven stages:
 
 Everything that has to be right is deterministic code. The LLM is used
 for what it's good at: classification, fluent grounded prose, and
-borderline triage. Up to 4 LLM calls per ticket, with `temperature=0`
+borderline triage. Up to 4 LLM calls per ticket (6 if malformed output is retried), with `temperature=0`
 everywhere.
 
 See **[`code/ARCHITECTURE.md`](code/ARCHITECTURE.md)** for the design, rationale,
@@ -32,8 +32,8 @@ Measured on the 89-ticket `support_tickets/support_tickets.csv` (committed outpu
 | Tickets processed | 89 |
 | Escalated / replied | 67 / 22 (75% escalation rate) |
 | Wall-clock, `MAX_WORKERS=8` | 2 min 32 s ([benchmark](#8-performance--worker-count)) |
-| LLM calls per ticket | at most 4; rule-based escalations skip the generator, so the average is lower. Each run prints calls, tokens and latency per stage; not yet measured on the full set |
-| Test suite | 220 tests, offline (LLM mocked) |
+| LLM calls per ticket | at most 4, or 6 with malformed-output retries; rule-based escalations skip the generator, so the average is lower. Each run prints calls, tokens and latency per stage; not yet measured on the full set |
+| Test suite | 225 tests, offline (LLM mocked) |
 | Accuracy vs. labels | not measured: `code/evaluate.py` is ready, but `support_tickets/labels.csv` still needs hand labels |
 | Cost per run | not measured |
 
@@ -141,7 +141,7 @@ python code/evaluate.py heldout    # 29 tickets to report
 python -m pytest code/tests -q
 ```
 
-**220 tests** covering every stage. The LLM is mocked and
+**225 tests** covering every stage. The LLM is mocked and
 embeddings are disabled in the suite (via `conftest.py`), so the suite
 runs **offline, fast, and deterministically** — no API key or model
 download required.
@@ -226,7 +226,7 @@ code/
 ├── validate_output.py # output format validator
 ├── config.py          # paths, constants, keyword lists
 ├── evaluate.py        # scores output.csv against hand labels
-├── tests/             # 220 tests (LLM mocked, offline)
+├── tests/             # 225 tests (LLM mocked, offline)
 ├── ARCHITECTURE.md    # full design, trade-offs, benchmarks
 └── README.md          # this file
 ```

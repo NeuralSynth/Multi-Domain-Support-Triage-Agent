@@ -45,7 +45,12 @@ _VERIFY_ACTION = {
     "parameters": {"method": "email_otp", "target": "the account email on file"},
 }
 _DEFAULT_ESCALATE_RESPONSE = "Your request has been escalated to a human support specialist. We will review your ticket and get back to you as soon as possible."
-_DEFAULT_REPLY_RESPONSE = "Thank you for reaching out. We are looking into your request. A support representative will follow up with you shortly."
+
+# Appended on the retry: at temperature 0 an identical prompt tends to fail the same way.
+_JSON_REMINDER = (
+    "\n\nYour previous output was rejected: it was not a valid JSON object with a non-empty "
+    '"response". Output only the JSON object described in the instructions.'
+)
 
 # An *ungrounded* reply containing one of these is treated as "could not resolve".
 _UNRESOLVED_MARKERS = (
@@ -288,22 +293,29 @@ def rule_escalation(reason: str) -> dict:
     }
 
 
-def _fallback(escalate: bool) -> dict:
-    if escalate:
-        return {
-            "response": _DEFAULT_ESCALATE_RESPONSE,
-            "actions_taken": [dict(_DEFAULT_ESCALATE_ACTION)],
-            "source_documents": "",
-            "escalated": True,
-            "grounding": {"top_overlap": 0.0, "source_count": 0},
-        }
+def _fallback() -> dict:
+    """Escalation used when the model never produced a usable reply."""
     return {
-        "response": _DEFAULT_REPLY_RESPONSE,
-        "actions_taken": [],
+        "response": _DEFAULT_ESCALATE_RESPONSE,
+        "actions_taken": [dict(_DEFAULT_ESCALATE_ACTION)],
         "source_documents": "",
-        "escalated": False,
+        "escalated": True,
+        "reason": "generator_failed",
         "grounding": {"top_overlap": 0.0, "source_count": 0},
     }
+
+
+def _parse_reply(result: str) -> tuple[str, list, str] | None:
+    """Return (response, actions, source_documents), or None if malformed."""
+    try:
+        generated = json.loads(clean_json_response(result))
+        response = generated.get("response", "").strip()
+        actions = generated.get("actions_taken", [])
+        if not isinstance(actions, list):
+            actions = []
+        return response, actions, generated.get("source_documents", "").strip()
+    except Exception:
+        return None
 
 
 def generate(ticket_text: str, chunks: list, escalate: bool) -> dict:
@@ -315,17 +327,16 @@ def generate(ticket_text: str, chunks: list, escalate: bool) -> dict:
         user_content = f"Retrieved Support Documentation:\n{doc_context}\n\nCustomer Ticket:\n{ticket_text}"
         system_prompt = GENERATOR_SYSTEM_PROMPT_NORMAL
 
-    result = llm.complete(system=system_prompt, user=user_content)
-
-    try:
-        generated = json.loads(clean_json_response(result))
-        response = generated.get("response", "").strip()
-        actions = generated.get("actions_taken", [])
-        if not isinstance(actions, list):
-            actions = []
-        source_doc = generated.get("source_documents", "").strip()
-    except Exception:
-        return _fallback(escalate)
+    parsed = _parse_reply(llm.complete(system=system_prompt, user=user_content))
+    # A reply must contain an answer, so retry once and then escalate. An
+    # escalation already has a safe default message and needs no retry.
+    if not escalate and not (parsed and parsed[0]):
+        parsed = _parse_reply(llm.complete(system=system_prompt, user=user_content + _JSON_REMINDER))
+        if not (parsed and parsed[0]):
+            return _fallback()
+    if parsed is None:
+        return _fallback()
+    response, actions, source_doc = parsed
 
     # G1: drop tool calls that don't conform to the schema.
     actions = _valid_actions(actions)
@@ -363,8 +374,6 @@ def generate(ticket_text: str, chunks: list, escalate: bool) -> dict:
         if not any(isinstance(a, dict) and a.get("action") == "escalate_to_human" for a in actions):
             actions.append(dict(_DEFAULT_ESCALATE_ACTION))
         response = response or _DEFAULT_ESCALATE_RESPONSE
-    else:
-        response = response or _DEFAULT_REPLY_RESPONSE
 
     top_overlap, source_count = _grounding_strength(response, chunks, source_doc)
     return {
