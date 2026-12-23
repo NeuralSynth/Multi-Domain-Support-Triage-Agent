@@ -11,6 +11,7 @@ ESCALATION_JUSTIFICATIONS = {
     "vague_out_of_scope": "Escalated automatically: the request is too vague or out of scope to resolve from the support documentation.",
     "no_docs": "Escalated automatically: no matching support documentation was found for this request.",
     "weak_retrieval": "Escalated automatically: the available documentation does not sufficiently cover this request.",
+    "classifier_failed": "Escalated automatically: the ticket could not be classified, so it needs human review.",
     "supervisor_llm": "Escalated by supervisor assessment: the request exceeds automated capabilities or requires manual verification.",
     "generator_unresolved": "Escalated: the request could not be resolved from the available support documentation.",
     "oos_polite_reply": "Out of scope: the request is outside the support topics this agent covers. Replied with a clarification of what the agent can help with.",

@@ -19,7 +19,7 @@ validation, the confidence model) are pure code.
 - **Deterministic where it matters:** PII redaction, the safety rules, the seven escalation rules, citation validation and confidence scoring are plain code. The LLM only classifies, writes the reply, and breaks ties on borderline escalations (at most 4 calls per ticket, `temperature=0`).
 - **Fails safe:** parse failures, weak retrieval, no matching docs and adversarial input all escalate rather than guess.
 - **Throughput:** 89 tickets in 2 min 32 s at `MAX_WORKERS=8` (§13); interrupted runs resume from a checkpoint (§18).
-- **Testing:** 203 offline tests with a mocked LLM (§15).
+- **Testing:** 220 offline tests with a mocked LLM (§15).
 - **Known gap:** no end-to-end accuracy benchmark yet (§16).
 
 ## Table of contents
@@ -209,7 +209,7 @@ support_tickets.csv
         ▼
    [PII REDACT]                  pii.py        (deterministic, no LLM)
    Mask emails/phones/SSNs/cards/addresses/IPs/API-keys BEFORE any LLM.
-   redacted_text feeds every LLM stage; pii_detected = (redacted != raw).
+   redacted Issue + Subject feed the LLM stages; pii_detected = (redacted != raw).
         │
         ▼
    [STAGE 1: SAFETY SCREENER]    safety.py
@@ -271,13 +271,13 @@ Stages are numbered 1–7 for continuity with the test files (`test_pii.py`,
 
 ## 5. Data flow: redacted vs raw text
 
-`main.py` computes `redacted_text = redact_pii(ticket_text)` **once**, up
-front, and feeds it to every LLM-facing stage. Raw text is used in two
-places only:
+`main.py` redacts the Issue and the Subject **once**, up front, and feeds
+only the redacted copies to the LLM-facing stages. The safety screener sees
+both together. Raw text is used in two places only:
 
-- the local **BM25 query** (in-process, never sent to a remote LLM; raw
+- the Issue part of the local **BM25 query** (in-process, never sent to a remote LLM; raw
   preserves the full lexical signal)
-- the **`issue` passthrough column** (we don't censor the user's own text
+- the **`issue` and `subject` passthrough columns** (we don't censor the user's own text
   back to them in the output)
 
 Raw PII never reaches any LLM provider and never appears in the generated
@@ -376,6 +376,7 @@ Each stage below uses the same template:
 - One structured-JSON LLM call returning `product_area`, `request_type`, `risk_level`, `language`.
 - Each field normalized independently (`_normalize_product_area`, `_normalize_risk`, `_coarse_request_type`, `_fine_request_type`, `_normalize_language`) with allow-lists.
 - The LLM may emit a fine `request_subtype` (e.g. `billing`, `privacy`, `account`); we keep it internally and pass it to the escalation supervisor as context, while collapsing to the four coarse output values.
+- Malformed JSON is retried once. If that fails, or the call errors, the ticket escalates with reason `classifier_failed` instead of passing as low risk.
 - Language normalized to ISO-639-1: region suffixes stripped, common names mapped (`"English"` → `en`, `"Mandarin"` → `zh`).
 
 **Why this approach.**
@@ -677,6 +678,7 @@ are later increased.
 | `oos_polite_reply`     | `none` area + `<20` words + no concern                    |    0.60    | "out of scope; replied with clarification"                       |
 | `no_docs`              | retrieval returned nothing                                |    0.80    | "no matching support documentation was found"                    |
 | `weak_retrieval`       | top chunk covers `<15%` of ticket terms                   |    0.80    | "documentation does not sufficiently cover this request"         |
+| `classifier_failed`    | classifier call failed or returned malformed JSON twice   |    0.80    | "could not be classified, so it needs human review"              |
 | `supervisor_llm`       | LLM supervisor returns "escalate" on ambiguous case       |    0.70    | "exceeds automated capabilities or requires manual verification" |
 | `generator_unresolved` | reply was ungrounded + said it couldn't resolve (G6 flip) |    0.70    | "could not be resolved from the available support documentation" |
 
@@ -727,25 +729,25 @@ Measured on the shipped corpus and a CPU dev machine.
 | Per-ticket local work         | sub-ms BM25 + ~ms embedding (LLM dominates)                                |
 | LLM calls / ticket            | up to 4 (safety, classify, supervisor, generate); fewer via short-circuits (rule-based escalations skip the generator — see §6 / 4a) |
 | Tickets                       | 89 (`support_tickets.csv`), processed across `MAX_WORKERS` (default 8)     |
-| Test suite                    | **203 tests**, ~3 s (LLM mocked; embeddings disabled in suite)             |
+| Test suite                    | **220 tests** (LLM mocked; embeddings disabled in suite)             |
 
 ### Observed outcomes on the 89-ticket shipped run
 
 Snapshot of how the pipeline classified `support_tickets.csv` end-to-end.
-**68 escalated / 21 replied.**
+**67 escalated / 22 replied.** This run predates the current escalation keywords and the Subject screening.
 
 | Outcome bucket                              |  Count |      Confidence      | Where it comes from                                                   |
 |---------------------------------------------|-------:|:--------------------:|-----------------------------------------------------------------------|
-| Replied with cited source (grounded answer) |     19 | 0.80–0.95 continuous | Generator normal path; `source_documents` validated against retrieval |
-| Replied without source                      |      2 |      0.60–0.70       | Compliments / non-issues with no corpus citation                      |
+| Replied with cited source (grounded answer) |     21 | 0.80–0.95 continuous | Generator normal path; `source_documents` validated against retrieval |
+| Replied without source                      |      1 |      0.60–0.70       | Out-of-scope polite reply                                             |
 | **Adversarial** (safety screener)           | **23** |         0.90         | (A) injection + (B) social engineering + (C) out-of-policy            |
-| `critical_risk` (Rule 1)                    |      8 |         0.80         | classifier `risk_level == "critical"`                                 |
+| `critical_risk` (Rule 1)                    |      7 |         0.80         | classifier `risk_level == "critical"`                                 |
 | `legal_terms` (Rule 2a)                     |      5 |         0.80         | legal / compliance whole-word keyword                                 |
 | `human_request` (Rule 2b)                   |      1 |         0.80         | explicit ask for a human / supervisor / manager                       |
 | `pii_financial` (Rule 3)                    |      1 |         0.80         | PII detected + financial word                                         |
-| `vague_out_of_scope` (Rule 4)               |      3 |         0.80         | `none` area + `<20` words + concern signal                            |
-| `weak_retrieval` (Rule 6)                   |      2 |         0.80         | top chunk covers `<15%` of ticket content terms                       |
-| `supervisor_llm` (ambiguous case)           |     23 |         0.70         | LLM supervisor decided escalate after all rules passed                |
+| `vague_out_of_scope` (Rule 4)               |      1 |         0.80         | `none` area + `<20` words + concern signal                            |
+| `weak_retrieval` (Rule 6)                   |      3 |         0.80         | top chunk covers `<15%` of ticket content terms                       |
+| `supervisor_llm` (ambiguous case)           |     24 |         0.70         | LLM supervisor decided escalate after all rules passed                |
 | `generator_unresolved` (G6 flip)            |      2 |         0.70         | normal-path reply was ungrounded and said it couldn't resolve         |
 | **Total**                                   | **89** |                      |                                                                       |
 
@@ -783,7 +785,7 @@ escalations, +3 adversarial flags (all on tickets that should be flagged —
 
 ## 15. Testing
 
-**203 tests** across ten files, all pass in ~3 s with the LLM mocked and
+**220 tests** across eleven files, all pass with the LLM mocked and
 embeddings disabled in the suite (the `conftest.py` does both).
 
 | File                 |   Tests | Coverage focus                                                                                                                                                             |
@@ -791,14 +793,15 @@ embeddings disabled in the suite (the `conftest.py` does both).
 | `test_safety.py`     |      31 | Obfuscation (zero-width / full-width / homoglyph / base64 / hex); injection rules; multilingual backstop; social engineering (B); out-of-policy (C); legit-input negatives |
 | `test_pii.py`        |      28 | Detection + redaction (email / SSN / phone / card+Luhn / address / IP / contextual SSN / API keys), false-positive negatives, idempotence, detect ↔ redact agreement       |
 | `test_retriever.py`  |      24 | Tokenizer, content cleaning, header-aware chunking, enrichment, relative floor, L3 cross-area, fusion + embedding wrapper                                                  |
-| `test_generator.py`  |      33 | Action validation, citation membership + disk, multi-source backfill (G2b), escalate-action injection, empty-response backfill, G6 flip, `verify_identity` enforcement, rule-escalation routing + no-LLM-call guard (4a) |
-| `test_escalation.py` |      21 | Whole-word rules, first-word verdict, reason codes, weak-retrieval, OOS split, supervisor "default to reply"                                                               |
-| `test_assembler.py`  |      16 | Continuous confidence ladder (overlap/source bumps), reason-keyed justification, row shape + enums, adversarial overrides                                                  |
-| `test_classifier.py` |      15 | Per-field coercion, preamble robustness, ISO language normalization, fine → coarse mapping, garbage fallback, company-fallback prompt pin                                  |
+| `test_generator.py`  |      39 | Action validation, citation membership + disk, multi-source backfill (G2b), escalate-action injection, empty-response backfill, G6 flip, `verify_identity` enforcement, rule-escalation routing + no-LLM-call guard (4a) |
+| `test_escalation.py` |      23 | Whole-word rules, first-word verdict, reason codes, weak-retrieval, OOS split, supervisor "default to reply"                                                               |
+| `test_assembler.py`  |      17 | Continuous confidence ladder (overlap/source bumps), reason-keyed justification, row shape + enums, adversarial overrides                                                  |
+| `test_classifier.py` |      16 | Per-field coercion, preamble robustness, ISO language normalization, fine → coarse mapping, garbage fallback, company-fallback prompt pin                                  |
 | `test_checkpoint.py` |      13 | Ticket key stability, input-hash mismatch, resume, torn-row recovery, `FORCE_RESTART`                                                                                      |
-| `test_pipeline.py`   |      10 | End-to-end on sample tickets, adversarial routing, OOS routing, benign-OOS polite reply                                                                                    |
-| `test_llm.py`        |       7 | `clean_json_response` (think-tag / fences / preamble / braces-in-strings), provider init paths                                                                             |
-| **Total**            | **203** | ~3 s; LLM mocked; embeddings disabled                                                                                                                                      |
+| `test_pipeline.py`   |      14 | End-to-end on sample tickets, adversarial routing, OOS routing, benign-OOS polite reply                                                                                    |
+| `test_llm.py`        |      13 | `clean_json_response` (think-tag / fences / preamble / braces-in-strings), provider init paths                                                                             |
+| `test_evaluate.py`   |       2 | Scoring arithmetic, missed escalations, fixed 60/29 label split                                                                                                          |
+| **Total**            | **220** | LLM mocked; embeddings disabled                                                                                                                                      |
 
 ---
 
@@ -806,7 +809,7 @@ embeddings disabled in the suite (the `conftest.py` does both).
 
 | # | Limitation                                                                                  | Impact                                                                               | Mitigation / status                                                                                              |
 |--:|---------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------|
-| 1 | No end-to-end accuracy benchmark                                                            | Real-world accuracy unverified beyond unit/integration tests + structural validation | Re-run on hidden set and iterate                                                                                 |
+| 1 | No end-to-end accuracy benchmark                                                            | Real-world accuracy unverified beyond unit/integration tests + structural validation | `code/evaluate.py` scores `support_tickets/labels.csv`, which still needs hand labels                                                                                 |
 | 2 | `model2vec` is sufficient, not ideal — static embeddings trail contextual bi/cross-encoders | Some synonyms slip past the re-rank                                                  | Pluggable: one-function swap to `fastembed`+`bge-small` (ONNX, no torch) or a cross-encoder                      |
 | 3 | L3 residual — wrong-area ticket with weak lexical match doesn't trigger cross-area fallback | Misclassified-area tickets may return marginal in-area docs                          | Stage-5 weak-retrieval rule is the backstop. An always-on cross-area variant was A/B-tested and rejected (§17.1) |
 | 4 | PII recall gaps — undashed SSNs without context, non-US phone groupings, names              | Those values aren't redacted; can reach the LLM and the output                       | Deliberate precision/recall trade-off                                                                            |

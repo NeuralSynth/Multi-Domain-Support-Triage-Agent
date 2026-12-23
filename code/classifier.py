@@ -1,5 +1,6 @@
 import re
 import json
+import logging
 from llm import llm, clean_json_response
 
 PRODUCT_AREAS = ("devplatform", "claude", "visa", "none")
@@ -78,12 +79,33 @@ def _normalize_language(value) -> str:
     return LANGUAGE_NAMES.get(lang, LANGUAGE_NAMES.get(code, "en"))
 
 
+def _request_classification(user_content: str) -> dict | None:
+    """Return the model's JSON object, or None if the call fails or the output
+    is still malformed after one retry. The client already retries call errors."""
+    for _ in range(2):
+        try:
+            result = llm.complete(system=CLASSIFIER_SYSTEM_PROMPT, user=user_content)
+        except Exception:
+            logging.exception("Classifier call failed")
+            return None
+        try:
+            data = json.loads(clean_json_response(result))
+        except ValueError:
+            continue
+        if isinstance(data, dict) and data:
+            return data
+    logging.error("Classifier returned malformed JSON twice")
+    return None
+
+
 def classify(ticket_text: str, subject: str, company: str) -> dict:
     """Classify a ticket into product_area, request_type, risk_level, language.
 
     Each field is normalized independently, so one malformed value cannot
     discard the others. `request_subtype` carries the fine-grained category
     before it is collapsed to the four coarse request types of the output schema.
+    On failure the defaults are returned with `failed` set, so the caller can
+    escalate instead of treating the ticket as harmless.
     """
     user_content = (
         f"Subject: {subject or ''}\n"
@@ -91,18 +113,16 @@ def classify(ticket_text: str, subject: str, company: str) -> dict:
         f"Ticket Body:\n{ticket_text}"
     )
 
-    try:
-        result = llm.complete(system=CLASSIFIER_SYSTEM_PROMPT, user=user_content)
-        data = json.loads(clean_json_response(result))
-        if not isinstance(data, dict):
-            data = {}
-    except Exception:
-        data = {}
+    response = _request_classification(user_content)
+    data = response or {}
 
-    return {
+    classification = {
         "product_area": _normalize_product_area(data.get("product_area")),
         "request_type": _coarse_request_type(data.get("request_type")),
         "request_subtype": _fine_request_type(data.get("request_type")),
         "risk_level": _normalize_risk(data.get("risk_level")),
         "language": _normalize_language(data.get("language")),
     }
+    if response is None:
+        classification["failed"] = True
+    return classification

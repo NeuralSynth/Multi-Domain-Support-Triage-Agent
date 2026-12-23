@@ -25,16 +25,16 @@ trade-offs, and benchmarks.
 
 ## Results
 
-Measured on the 89-ticket `support_tickets/support_tickets.csv` (committed output: `support_tickets/output.csv`).
+Measured on the 89-ticket `support_tickets/support_tickets.csv` (committed output: `support_tickets/output.csv`). That run predates the current escalation keywords and the Subject screening, so a fresh run can differ.
 
 | Metric | Value |
 |---|---|
 | Tickets processed | 89 |
 | Escalated / replied | 67 / 22 (75% escalation rate) |
 | Wall-clock, `MAX_WORKERS=8` | 2 min 32 s ([benchmark](#8-performance--worker-count)) |
-| LLM calls per ticket | at most 4; rule-based escalations skip the generator, so the average is lower (not yet measured) |
-| Test suite | 203 tests, ~5 s, offline (LLM mocked) |
-| Accuracy vs. labels | not measured: no end-to-end accuracy benchmark yet |
+| LLM calls per ticket | at most 4; rule-based escalations skip the generator, so the average is lower. Each run prints calls, tokens and latency per stage; not yet measured on the full set |
+| Test suite | 220 tests, offline (LLM mocked) |
+| Accuracy vs. labels | not measured: `code/evaluate.py` is ready, but `support_tickets/labels.csv` still needs hand labels |
 | Cost per run | not measured |
 
 ---
@@ -122,13 +122,26 @@ not correctness). Passing validation is necessary but not sufficient.
 
 ---
 
+### Score accuracy
+
+Fill in `status`, `product_area`, `request_type` and `risk_level` in
+`support_tickets/labels.csv`, using the same values as `output.csv` and without
+looking at it first. Then:
+
+```bash
+python code/evaluate.py tune       # 60 tickets to tune on
+python code/evaluate.py heldout    # 29 tickets to report
+```
+
+---
+
 ## 5. Run the tests
 
 ```bash
 python -m pytest code/tests -q
 ```
 
-**203 tests** covering every stage, ~3 s. The LLM is mocked and
+**220 tests** covering every stage. The LLM is mocked and
 embeddings are disabled in the suite (via `conftest.py`), so the suite
 runs **offline, fast, and deterministically** — no API key or model
 download required.
@@ -212,7 +225,8 @@ code/
 ├── assembler.py       # final row + continuous confidence ladder
 ├── validate_output.py # output format validator
 ├── config.py          # paths, constants, keyword lists
-├── tests/             # 203 tests (LLM mocked, offline)
+├── evaluate.py        # scores output.csv against hand labels
+├── tests/             # 220 tests (LLM mocked, offline)
 ├── ARCHITECTURE.md    # full design, trade-offs, benchmarks
 └── README.md          # this file
 ```

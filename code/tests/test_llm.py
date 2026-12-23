@@ -73,3 +73,29 @@ def test_clean_json_response_ignores_braces_inside_strings():
     parsed = json.loads(clean_json_response(raw))
     assert parsed["text"] == "use {curly} braces"
     assert parsed["ok"] is True
+
+
+def test_usage_is_recorded_per_stage(monkeypatch):
+    from types import SimpleNamespace
+    from llm import LLMClient
+    monkeypatch.setenv("LLM_PROVIDER", "ollama")
+    client = LLMClient()
+    response = SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(content=" hi "))],
+        usage=SimpleNamespace(prompt_tokens=10, completion_tokens=3),
+    )
+    client.client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=lambda **k: response)))
+    assert client.complete("s", "u") == "hi"
+    client.complete("s", "u")
+    stats = client.usage[__name__]
+    assert (stats["calls"], stats["input_tokens"], stats["output_tokens"]) == (2, 20, 6)
+    assert "total" in client.usage_summary()
+
+
+@pytest.mark.parametrize("provider", ["ollama", "groq", "anthropic", "openai", "gemini"])
+def test_every_provider_client_accepts_its_timeout_and_retry_settings(monkeypatch, provider):
+    from llm import LLMClient
+    monkeypatch.setenv("LLM_PROVIDER", provider)
+    for key in ("GROQ_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GOOGLE_API_KEY"):
+        monkeypatch.setenv(key, "test")
+    LLMClient()

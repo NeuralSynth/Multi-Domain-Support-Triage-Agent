@@ -6,6 +6,7 @@ print(f"Started at: {start}")
 
 import csv
 import json
+import logging
 import sys
 import os
 import hashlib
@@ -28,6 +29,7 @@ from classifier import classify
 from escalation import should_escalate
 from generator import generate, rule_escalation
 from assembler import assemble
+from llm import llm
 
 OUTPUT_COLUMNS = [
     "issue", "subject", "company",
@@ -137,7 +139,8 @@ def extract_text(issue_json: str) -> str:
         pass
     return str(issue_json).strip()
 
-def fallback_row(row: dict, justification: str = "Escalated due to pipeline processing exception.") -> dict:
+def fallback_row(row: dict, justification: str = "Escalated due to pipeline processing exception.",
+                 pii_detected: bool = False) -> dict:
     return {
         "issue": row.get("Issue", ""),
         "subject": row.get("Subject", ""),
@@ -150,12 +153,13 @@ def fallback_row(row: dict, justification: str = "Escalated due to pipeline proc
         "confidence_score": 0.60,
         "source_documents": "",
         "risk_level": "low",
-        "pii_detected": "false",
+        "pii_detected": "true" if pii_detected else "false",
         "language": "en",
         "actions_taken": "[]"
     }
 
 def process_ticket(row: dict) -> dict:
+    pii = False
     try:
         ticket_text = extract_text(row.get("Issue", ""))
         # Stage 2 (PII): detect + redact up front, before any LLM call, so raw
@@ -163,10 +167,12 @@ def process_ticket(row: dict) -> dict:
         # or the output. A redacted copy that differs from the original is the
         # PII signal itself.
         redacted_text = redact_pii(ticket_text)
-        pii = redacted_text != ticket_text
+        raw_subject = row.get("Subject") or ""
+        subject = redact_pii(raw_subject)
+        pii = redacted_text != ticket_text or subject != raw_subject
 
-        # Stage 1: Safety Screener
-        if is_adversarial(redacted_text):
+        # Stage 1: Safety Screener (Subject and Issue together)
+        if is_adversarial(f"{subject}\n{redacted_text}".strip()):
             # Assemble immediately as adversarial/escalated
             return assemble(
                 row=row,
@@ -182,12 +188,24 @@ def process_ticket(row: dict) -> dict:
         # Stages 3-6 below all run on redacted_text — raw PII is never sent out.
 
         # Stage 3: Classification
-        classification = classify(redacted_text, row.get("Subject", ""), row.get("Company", ""))
+        classification = classify(redacted_text, subject, row.get("Company", ""))
+        if classification.get("failed"):
+            return assemble(
+                row=row,
+                is_adv=False,
+                pii_detected=pii,
+                classification=classification,
+                escalate=True,
+                escalated_by_rules=True,
+                generated=rule_escalation("classifier_failed"),
+                ticket_text=ticket_text,
+                escalation_reason="classifier_failed",
+            )
 
         # Stage 4: Document Retrieval
         # Combine Subject + ticket_text for richer BM25 signal (HANDOFF §5 Fix B)
         product_area = classification.get("product_area", "none")
-        query = f"{row.get('Subject', '')} {ticket_text}".strip()
+        query = f"{subject} {ticket_text}".strip()
         chunks = retrieve(query, product_area)
 
         # Stage 5: Escalation Gate
@@ -251,9 +269,10 @@ def process_ticket(row: dict) -> dict:
             ticket_text=ticket_text,
             escalation_reason=esc_reason,
         )
-    except Exception as e:
-        # Fallback to avoid crashes
-        return fallback_row(row, f"Escalated due to pipeline processing exception: {str(e)}")
+    except Exception:
+        # Fallback to avoid crashes. Details go to the log, never to the output.
+        logging.exception("Ticket %s failed", _ticket_key(row))
+        return fallback_row(row, pii_detected=pii)
 
 
 # ---------------------------------------------------------------------------
@@ -340,6 +359,7 @@ def main():
 
     print(f"Finished at: {end}")
     print(f"Total runtime: {end - start}")
+    print(llm.usage_summary())
 
 if __name__ == "__main__":
     main()

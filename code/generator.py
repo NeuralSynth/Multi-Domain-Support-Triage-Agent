@@ -253,6 +253,7 @@ _RULE_ESCALATION_ROUTING = {
     "vague_out_of_scope": ("general", "low"),
     "no_docs": ("general", "normal"),
     "weak_retrieval": ("general", "normal"),
+    "classifier_failed": ("general", "normal"),
 }
 
 _RULE_ESCALATION_SUMMARIES = {
@@ -262,6 +263,7 @@ _RULE_ESCALATION_SUMMARIES = {
     "pii_financial": "Personal data combined with a financial request; requires manual identity verification.",
     "vague_out_of_scope": "Request too vague or out of scope to resolve from the support documentation.",
     "no_docs": "No matching support documentation was found for this request.",
+    "classifier_failed": "Automatic classification failed; routed to a human for review.",
     "weak_retrieval": "Available documentation does not sufficiently cover this request.",
 }
 

@@ -183,3 +183,24 @@ def test_short_oos_with_concern_still_escalates():
     chunks = [{"content": "x", "path": "x.md", "score": 0.5}]
     esc, by_rules, reason = should_escalate("low", False, "I want a refund", "none", chunks)
     assert esc is True and by_rules is True and reason == "vague_out_of_scope"
+
+
+# --- Labelled samples 5, 6 and 9: rules must not contradict the labels ---
+
+def test_stolen_card_and_cheque_questions_reach_the_supervisor():
+    for risk, text in [
+        ("high", "User: I bought Visa Traveller's Cheques from Citicorp and they were stolen in Lisbon last night. What do I do?"),
+        ("medium", "User: Where can I report a lost or stolen Visa card from India?"),
+    ]:
+        chunks = [{"content": text, "path": "x.md", "score": 1.0}]
+        assert should_escalate(risk, False, text, "visa", chunks) == (False, False, "")
+
+
+def test_site_down_escalates():
+    text = "User: site is down & none of the pages are accessible"
+    assert should_escalate("high", False, text, "none", CHUNK) == (True, True, "vague_out_of_scope")
+
+
+def test_stolen_identity_still_escalates_as_legal():
+    for text in ["My identity has been stolen", "my identity was stolen", "stolen identity", "identity theft"]:
+        assert should_escalate("low", False, text, "visa", CHUNK)[2] == "legal_terms", text

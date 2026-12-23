@@ -109,7 +109,17 @@ def test_total_garbage_falls_back(monkeypatch):
         "request_subtype": "product_issue",
         "risk_level": "low",
         "language": "en",
+        "failed": True,
     }
+
+
+def test_malformed_json_is_retried_once(monkeypatch):
+    from llm import llm
+    replies = iter(["not json", '{"product_area":"visa","risk_level":"high"}'])
+    monkeypatch.setattr(llm, "complete", lambda system, user: next(replies))
+    result = classify("b", "s", "c")
+    assert result["product_area"] == "visa"
+    assert "failed" not in result
 
 
 # --- Prompt-pinning: the company-fallback rule must stay in the system prompt ---

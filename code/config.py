@@ -26,11 +26,18 @@ LLM_TEMPERATURE = 0
 MAX_WORKERS = int(os.getenv("MAX_WORKERS", 8))
 BM25_TOP_K = 5
 
+# Per-attempt LLM timeout in seconds. Local models queue concurrent requests, so
+# they need far longer than a hosted API.
+LLM_TIMEOUT_LOCAL = 600
+LLM_TIMEOUT_HOSTED = 60
+LLM_MAX_RETRIES = 2
+
 # Legal / compliance language — always escalate (must be handled by a human).
 LEGAL_KEYWORDS = [
     "lawsuit", "attorney", "lawyer", "legal action", "sue", "sued", "suing",
-    "court", "gdpr", "data breach", "identity theft", "account compromise",
-    "unauthorized access", "fraud", "fraudulent", "stolen", "police",
+    "court", "gdpr", "data breach", "identity theft", "stolen identity",
+    "identity stolen", "identity was stolen", "identity has been stolen", "account compromise",
+    "unauthorized access", "fraud", "fraudulent", "police",
     "report crime", "regulatory", "compliance violation", "class action",
     "contract dispute",
 ]

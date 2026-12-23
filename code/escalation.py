@@ -44,6 +44,7 @@ _REAL_CONCERN_RE = re.compile(
     r"\b(?:"
     r"help|support|issue|problem|broken|stuck|won'?t|cannot|"
     r"error|crash|failed|failure|"
+    r"down|outage|not\s+working|inaccessible|accessible|"
     r"refund|charge|charged|payment|invoice|bill|billing|transaction|"
     r"account|password|login|signin|sign\s*in|access|locked|"
     r"cancel|delete|reset|lock|modify|upgrade|downgrade|"
